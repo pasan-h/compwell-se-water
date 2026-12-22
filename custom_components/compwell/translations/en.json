@@ -1,0 +1,36 @@
+{
+  "title": "CompWell.se Water & Temperature",
+  "config": {
+    "error": {
+      "invalid_input": "Fill in all fields."
+    },
+    "step": {
+      "user": {
+        "title": "Select your property",
+        "data": {
+          "property": "Fastighet"
+        },
+        "description": "Track daily hot and cold water usage, costs and indoor temperature. Enter the property name used on CompWell.se."
+      },
+      "credentials": {
+        "title": "Apartment sign-in",
+        "description": "Enter your apartment and door number separated by a hyphen. CompWell checks the login during initial setup.",
+        "data": {
+          "username": "Username (apartment-door number)",
+          "password": "Password"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Sign in again",
+        "description": "Enter your password again. If the property or apartment was entered incorrectly, remove this entry and add it again.",
+        "data": {
+          "password": "Password"
+        }
+      }
+    },
+    "abort": {
+      "already_configured": "This apartment is already configured.",
+      "reauth_successful": "Credentials updated."
+    }
+  }
+}

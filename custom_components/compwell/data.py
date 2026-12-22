@@ -1,0 +1,87 @@
+"""Derive current entities and source-dated statistics without network access."""
+
+from calendar import monthrange
+from datetime import date, datetime, time, timedelta
+from decimal import Decimal, ROUND_HALF_UP
+from zoneinfo import ZoneInfo
+
+ZONE = ZoneInfo("Europe/Stockholm")
+
+
+def cost(litres, rate):
+    if litres is None or rate is None:
+        return None
+    cubic = (Decimal(str(litres)) / 1000).quantize(Decimal("0.01"), ROUND_HALF_UP)
+    return float((cubic * Decimal(str(rate))).quantize(Decimal("0.01"), ROUND_HALF_UP))
+
+
+def values(cache, today):
+    water = cache["water"]
+    temp = cache["temperature"]
+    yesterday = (today - timedelta(days=1)).isoformat()
+    result = {}
+    for key, series in (("water_date", water), ("temperature_date", temp)):
+        dates = [d for d in series if d <= yesterday]
+        result[key] = date.fromisoformat(max(dates)) if dates else None
+    result["temperature"] = temp.get(yesterday, [None])[0]
+    month = today.isoformat()[:7]
+    for i, key in enumerate(("cold", "hot")):
+        rate = cache.get("rates", [None, None])[i]
+        result[key + "_rate"] = rate
+        result[key + "_yesterday"] = water.get(yesterday, [None, None])[i]
+        for suffix, prefix in (("_total", ""), ("_month", month)):
+            readings = [
+                row[i]
+                for d, row in water.items()
+                if d <= yesterday and d.startswith(prefix)
+            ]
+            result[key + suffix] = sum(readings) if readings else None
+        result[key + "_cost"] = cost(result[key + "_month"], rate)
+    for suffix in ("_yesterday", "_month", "_total", "_cost"):
+        a, b = result["cold" + suffix], result["hot" + suffix]
+        result["water" + suffix] = None if a is None or b is None else round(a + b, 2)
+    return result
+
+
+def series(cache, today):
+    """Separate daily and monthly series. One observation per reported period."""
+    for source, keys in (
+        ("water", ("cold", "hot", "water")),
+        ("temperature", ("temperature",)),
+        (
+            "history",
+            (
+                "monthly_cold",
+                "monthly_hot",
+                "monthly_cold_cost",
+                "monthly_hot_cost",
+                "monthly_temperature",
+            ),
+        ),
+    ):
+        for index, key in enumerate(keys):
+            points = []
+            running = Decimal(0)
+            for stamp, row in sorted(cache.get(source, {}).items()):
+                day = date.fromisoformat(stamp)
+                if source == "history":
+                    day = day.replace(day=monthrange(day.year, day.month)[1])
+                if day >= today:
+                    continue
+                value = sum(row) if key == "water" else row[index]
+                if value is None:
+                    continue
+                start = datetime.combine(day, time(23), ZONE)
+                if key.endswith("temperature"):
+                    points.append(dict(start=start, mean=value, mean_weight=1.0))
+                else:
+                    if not points:
+                        points.append(
+                            dict(start=start - timedelta(hours=1), state=0, sum=0)
+                        )
+                    running += Decimal(str(value))
+                    points.append(
+                        dict(start=start, state=float(running), sum=float(running))
+                    )
+            if points:
+                yield key, points

@@ -1,0 +1,16 @@
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+.ruff_cache/
+
+# Local-only checks and generated artifacts
+/live_check.py
+/tests/preview.py
+/tests/local_*
+/*.jpg
+*.zip
+.env*
+.storage/
+*.db*
+*.log

@@ -1,0 +1,19 @@
+{
+  "domain": "compwell",
+  "name": "CompWell.se Water & Temperature",
+  "codeowners": [
+    "@pasan-h"
+  ],
+  "config_flow": true,
+  "dependencies": [
+    "recorder"
+  ],
+  "documentation": "https://github.com/pasan-h/compwell-se-water",
+  "integration_type": "service",
+  "iot_class": "cloud_polling",
+  "issue_tracker": "https://github.com/pasan-h/compwell-se-water/issues",
+  "requirements": [
+    "beautifulsoup4==4.15.0"
+  ],
+  "version": "0.1.0"
+}
