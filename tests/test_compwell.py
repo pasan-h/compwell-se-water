@@ -253,6 +253,35 @@ class TestPortal(unittest.IsolatedAsyncioTestCase):
         cache["monthly_rates"] = {"2026-02-01": [20, None]}
         self.assertEqual(dict(data.series(cache, today))["cold_cost"][-1]["sum"], 54.6)
 
+    def test_monthly_fill(self):
+        cache = {
+            "water": {"2026-03-01": [100, 50], "2026-03-02": [100, 50]},
+            "history": {
+                "2026-01-01": [5.0, 3.0, 115.0, 210.0, 22],
+                "2026-02-01": [1.0, None, 23.0, None, 22],
+                "2026-03-01": [9, 9, 9, 9, 22],
+                "2026-04-01": [9, 9, 9, 9, 22],
+            },
+            "monthly_rates": {"2026-03-01": [20, 60]},
+            "rates_month": "2026-04-01",
+        }
+        today = date(2026, 4, 3)
+        stats = dict(data.series(cache, today))
+        for key, sums in (
+            ("cold", [0, 5000, 6000, 6000, 6100, 6200]),
+            ("hot", [0, 3000, 3000, 3050, 3100]),
+            ("water", [0, 8000, 8000, 8150, 8300]),
+            ("cold_cost", [0, 115, 138, 138, 140, 142]),
+        ):
+            self.assertEqual([p["sum"] for p in stats[key]], sums)
+        self.assertEqual(stats["cold"][1]["start"].date(), date(2026, 1, 31))
+        self.assertNotIn("temperature", stats)
+        # A later gap month adds to the running sum.
+        cache["water"] = {"2026-01-31": [10, 10], "2026-03-01": [5, 5]}
+        cache["history"]["2026-01-01"] = [9, 9, 9, 9, 22]
+        stats = dict(data.series(cache, today))
+        self.assertEqual([p["sum"] for p in stats["cold"]], [0, 10, 1010, 1015])
+
     def test_wrong_month(self):
         with self.assertRaises(portal.PortalError):
             portal.daily(

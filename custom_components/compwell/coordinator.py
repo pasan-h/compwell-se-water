@@ -130,9 +130,11 @@ class CompWellCoordinator(DataUpdateCoordinator):
             status="connected",
         )
         new.pop("auth_failed", None)
+        # A new summary can fill months before the recent window.
+        backfill = startup or new.get("history") != cache.get("history")
         self.cache = new
         await self.store.async_save(new)
-        self.publish_statistics(new, today, backfill=startup)
+        self.publish_statistics(new, today, backfill=backfill)
         return self.cached_data(today)
 
     def publish_statistics(self, cache, today, *, backfill=False):

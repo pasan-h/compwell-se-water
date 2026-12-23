@@ -108,8 +108,36 @@ def daily_costs(cache, today):
     return result
 
 
+def monthly_fill(cache, today):
+    """Return monthly totals for completed months that have no daily readings."""
+    current = today.replace(day=1).isoformat()
+    # A summary captured during a month may still be provisional for that month.
+    limit = min(current, cache.get("rates_month", current))
+    covered = {stamp[:7] for stamp in cache.get("water", {})}
+    result = {key: {} for key in ("cold", "hot", "water", "cold_cost", "hot_cost")}
+    for stamp, row in cache.get("history", {}).items():
+        if stamp >= limit or stamp[:7] in covered:
+            continue
+        first = date.fromisoformat(stamp)
+        end = first.replace(day=monthrange(first.year, first.month)[1]).isoformat()
+        amounts = [None if v is None or v < 0 else Decimal(str(v)) for v in row[:4]]
+        for i, key in enumerate(("cold", "hot")):
+            if amounts[i] is not None:
+                result[key][end] = amounts[i] * 1000
+            if amounts[i + 2] is not None:
+                result[key + "_cost"][end] = amounts[i + 2]
+        if amounts[0] is not None and amounts[1] is not None:
+            result["water"][end] = (amounts[0] + amounts[1]) * 1000
+    return result
+
+
 def series(cache, today):
-    """Separate daily and monthly series. One observation per reported period."""
+    """Separate daily and monthly series. One observation per reported period.
+
+    Months without daily readings appear in the daily water and cost series as
+    one month-end observation.
+    """
+    filled = monthly_fill(cache, today)
     cache = {**cache, "daily_costs": daily_costs(cache, today)}
     for source, keys in (
         ("water", ("cold", "hot", "water")),
@@ -128,23 +156,36 @@ def series(cache, today):
     ):
         for index, key in enumerate(keys):
             points = []
+            extra = filled.get(key, {})
             running = Decimal(0)
-            for stamp, row in sorted(cache.get(source, {}).items()):
+            readings = {
+                stamp: sum(row) if key == "water" else row[index]
+                for stamp, row in cache.get(source, {}).items()
+            }
+            first_daily = min(
+                (stamp for stamp, value in readings.items() if value is not None),
+                default=None,
+            )
+            for stamp, value in sorted({**readings, **extra}.items()):
                 day = date.fromisoformat(stamp)
                 if source == "history":
                     day = day.replace(day=monthrange(day.year, day.month)[1])
                 if day >= today:
                     continue
-                value = sum(row) if key == "water" else row[index]
                 if value is None:
                     continue
                 start = datetime.combine(day, time(23), ZONE)
                 if key.endswith("temperature"):
                     points.append(dict(start=start, mean=value, mean_weight=1.0))
                 else:
-                    if not points:
+                    # Also rewrite the reference before the first daily reading,
+                    # which was recorded as zero before earlier months existed.
+                    if not points or (extra and stamp == first_daily):
+                        total = float(running)
                         points.append(
-                            dict(start=start - timedelta(hours=1), state=0, sum=0)
+                            dict(
+                                start=start - timedelta(hours=1), state=total, sum=total
+                            )
                         )
                     running += Decimal(str(value))
                     points.append(

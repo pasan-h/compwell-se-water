@@ -124,7 +124,7 @@ async def run():
         assert entry.state.value == "loaded"
         integration = await loader.async_get_integration(hass, "compwell")
         print("Loaded version:", integration.version)
-        assert str(integration.version) == "0.3.0"
+        assert str(integration.version) == "0.3.1"
         states = [
             s for s in hass.states.async_all("sensor") if "compwell" in s.entity_id
         ]
@@ -219,6 +219,30 @@ async def run():
             print("Energy", [k.replace(prefix, "history.") for k in keys], issues)
             assert not any(source.issues for source in issues.energy_sources)
         assert changes == [0] * (prev.day - 1) + [121, 121]
+        # Add an older month to recorded statistics, as a new summary would.
+        older = (prev.replace(day=1) - timedelta(days=1)).replace(day=1)
+        coord = entry.runtime_data
+        coord.cache["history"][str(older)] = [5.0, 3.0, 115.0, 210.0, 22]
+        coord.publish_statistics(coord.cache, today, backfill=True)
+        await rec.async_block_till_done()
+        await hass.async_add_executor_job(rec.block_till_done)
+        filled = await rec.async_add_executor_job(
+            statistics.statistics_during_period,
+            hass,
+            datetime.now(timezone.utc) - timedelta(days=130),
+            None,
+            {prefix + k for k in ("cold", "hot_cost")},
+            "month",
+            None,
+            {"change"},
+        )
+        for key, expected in (
+            ("cold", [5000, 101, 101]),
+            ("hot_cost", [210.0, 1.1, 1.2]),
+        ):
+            actual = [round(r["change"], 2) for r in filled[prefix + key]]
+            print("Backfilled", key, actual)
+            assert actual == expected
         # Feed a new day through the coordinator without contacting the portal.
         coord = entry.runtime_data
         coord.cache["water"][str(today)] = [100, 50]

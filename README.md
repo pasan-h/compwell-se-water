@@ -55,6 +55,8 @@ These are Recorder statistics with IDs starting with `compwell:`. Leave out the 
 
 Version 0.2.0 builds daily costs from cached readings on startup. The current month's estimate uses the change in rounded month-to-date cost. For a complete past month whose daily litres match the reported volume within 5 L, the integration distributes the reported cost in proportion to usage and rounds cumulative amounts to the nearest öre. Daily amounts are estimates. For incomplete or mismatched months it uses a tariff saved for that month when available. Without a matching tariff or usable summary, unpriced usage is left out of cost history. Months with only a monthly summary have no daily breakdown.
 
+Since version 0.3.1, each completed month that has a monthly summary but no daily readings also appears in the daily water and cost statistics, as one value on the last day of the month with the reported volume and cost. The Energy dashboard's year views therefore show earlier months and longer outages. Viewing such a month shows a single bar. Months with any daily readings are left as they are. Adding earlier months raises the cumulative sums of later readings. Their daily amounts stay the same.
+
 For tracking from installation onward, you can instead pair Cold water total with Cold water price and Hot water total with Hot water price. Energy converts litres to cubic metres for pricing. Wait for Recorder's first statistics cycle before selecting the sensors.
 
 ## Daily refresh and diagnostics (0.3.0)
