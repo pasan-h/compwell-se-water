@@ -4,6 +4,10 @@ Track daily hot and cold water use, costs and indoor temperature from CompWell.s
 
 This unofficial, read-only integration uses the Swedish resident portal. It requires Home Assistant Core 2026.10.4 or later and Recorder. Readings are daily and can lag by a day or more.
 
+![Daily hot and cold water use on the Home Assistant Energy dashboard](https://raw.githubusercontent.com/pasan-h/compwell-se-water/main/docs/images/energy-water.jpg)
+
+*Screenshots show test data.*
+
 ## Install with Marketplace (Core 2026.11 and later)
 
 1. Open **Settings → Marketplace** and select **Add from link**.
@@ -27,6 +31,9 @@ Enter these three values in Home Assistant. No YAML configuration is required.
 
 Authentication happens during the first refresh. Home Assistant stores these values in the config entry. Protect the configuration directory and its backups. The integration keeps cookies in memory and stores readings and cooldown times separately in Home Assistant storage.
 
+<img src="https://raw.githubusercontent.com/pasan-h/compwell-se-water/main/docs/images/setup-property.jpg" alt="Setup step 1: property name" width="420">
+<img src="https://raw.githubusercontent.com/pasan-h/compwell-se-water/main/docs/images/setup-sign-in.jpg" alt="Setup step 2: apartment username and password" width="420">
+
 If sign-in fails, automatic logins stop. Use the reauthentication prompt to correct the password. For an incorrect property or apartment, remove the entry and add it again. Removing an entry deletes its local reading cache. Recorder history has its own lifecycle.
 
 ## What gets measured
@@ -35,6 +42,8 @@ If sign-in fails, automatic logins stop. Use the reauthentication prompt to corr
 - Two prices in SEK/m³ from the monthly report. Estimated costs round each volume to 0.01 m³ before applying the latest available rate. Billing adjustments or tariff changes can cause differences.
 - Yesterday's Room 1 temperature in °C and the last reported dates for water and temperature. Missing daily observations stay unavailable. A real zero is retained. There is no live or outdoor sensor.
 - Current-month values include only days reported so far. A gap can reduce totals until CompWell publishes the missing rows.
+
+<img src="https://raw.githubusercontent.com/pasan-h/compwell-se-water/main/docs/images/sensors.jpg" alt="Water, cost, price and temperature sensors on the CompWell device" width="355">
 
 ## History and dashboard
 
