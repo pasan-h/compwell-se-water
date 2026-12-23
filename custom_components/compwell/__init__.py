@@ -1,6 +1,7 @@
 """CompWell apartment reports."""
 
 DOMAIN = "compwell"
+DEFAULT_REFRESH = "08:00:00"
 
 
 async def async_setup_entry(hass, entry):

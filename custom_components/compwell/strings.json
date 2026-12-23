@@ -1,5 +1,16 @@
 {
   "title": "CompWell.se Water & Temperature",
+  "options": {
+    "step": {
+      "init": {
+        "title": "Daily refresh",
+        "description": "Choose a time in Stockholm local time (CET/CEST). Changes apply to the next scheduled day. A pending retry keeps its existing deadline.",
+        "data": {
+          "refresh_time": "Refresh time (Europe/Stockholm)"
+        }
+      }
+    }
+  },
   "config": {
     "error": {
       "invalid_input": "Fill in all fields."

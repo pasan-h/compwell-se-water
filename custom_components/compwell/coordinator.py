@@ -1,7 +1,7 @@
 """Single serialized refresh per apartment, with a persistent cooldown."""
 
 from copy import deepcopy
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 import logging
 from time import time
 
@@ -13,8 +13,8 @@ from homeassistant.helpers.aiohttp_client import async_create_clientsession
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
-from . import DOMAIN
-from .data import ZONE, series, values
+from . import DEFAULT_REFRESH, DOMAIN
+from .data import ZONE, scheduled_after, series, values
 from .portal import Client, LoginError, PortalError, Throttled
 
 _LOGGER = logging.getLogger(__name__)
@@ -34,6 +34,21 @@ class CompWellCoordinator(DataUpdateCoordinator):
         self.client = Client(async_create_clientsession(hass), entry.data)
         self.cache = None
 
+    def cached_data(self, today):
+        cache = self.cache
+        due = cache.get("retry") or cache["next"]
+        # HA rounds refresh timers to whole seconds. Recheck locally at least hourly.
+        self.update_interval = timedelta(seconds=max(2, min(3600, due - time() + 1)))
+        return {
+            **values(cache, today),
+            "last_success": datetime.fromtimestamp(cache["last_success"], timezone.utc),
+            "next_refresh": datetime.fromtimestamp(due, timezone.utc),
+            "connection_status": cache.get(
+                "status", "retry_pending" if cache.get("retry") else "connected"
+            ),
+            "failures": cache.get("failures", 0),
+        }
+
     async def _async_update_data(self):
         startup = self.cache is None
         if startup:
@@ -43,21 +58,33 @@ class CompWellCoordinator(DataUpdateCoordinator):
         if cache.get("rates_month") and cache.get("rates"):
             cache.setdefault("monthly_rates", {})[cache["rates_month"]] = cache["rates"]
         now = time()
-        today = datetime.now(ZONE).date()
+        today = datetime.fromtimestamp(now, ZONE).date()
+        refresh_time = self.config_entry.options.get("refresh_time", DEFAULT_REFRESH)
+        if "next" in cache:
+            # v0.2 stored exactly 24 hours after the successful fetch.
+            cache.setdefault("last_success", cache["next"] - 86400)
+            cache["next"] = scheduled_after(cache["last_success"], refresh_time)
         if cache.get("auth_failed") == self.config_entry.data.get("revision", 0):
             raise ConfigEntryAuthFailed("Check CompWell credentials")
+        # A new credential revision must be validated even if the schedule changed.
+        reauth = cache.pop("auth_failed", None) is not None
         if now < cache.get("retry", 0):
+            if "last_success" in cache:
+                return self.cached_data(today)
             raise UpdateFailed(
                 "CompWell cooldown active", retry_after=cache["retry"] - now
             )
-        if now < cache.get("next", 0):
+        if not reauth and not cache.get("retry") and now < cache.get("next", 0):
             if startup:
                 self.publish_statistics(cache, today, backfill=True)
-            return values(cache, today)
+            return self.cached_data(today)
         try:
             new = await self.client.collect(today, deepcopy(cache))
         except LoginError:
             cache["auth_failed"] = self.config_entry.data.get("revision", 0)
+            cache.update(
+                status="authentication_required", failures=cache.get("failures", 0) + 1
+            )
             await self.store.async_save(cache)
             raise ConfigEntryAuthFailed("Check CompWell credentials") from None
         except (
@@ -70,23 +97,43 @@ class CompWellCoordinator(DataUpdateCoordinator):
             AttributeError,
         ) as err:
             self.client.signed_in = False
-            failures = min(cache.get("failures", 0) + 1, 3)
+            failures = cache.get("failures", 0) + 1
             delay = (
                 err.seconds
                 if isinstance(err, Throttled)
-                else 21600 * 2 ** (failures - 1)
+                else 21600 * 2 ** min(failures - 1, 2)
             )
-            cache.update(retry=now + delay, failures=failures)
+            cache.update(
+                retry=time() + delay,
+                failures=failures,
+                status="rate_limited"
+                if isinstance(err, Throttled)
+                else "retry_pending",
+            )
             await self.store.async_save(cache)
+            if "last_success" in cache:
+                _LOGGER.warning(
+                    "CompWell refresh failed (%s), using cached readings for %s seconds",
+                    cache["status"],
+                    delay,
+                )
+                return self.cached_data(today)
             raise UpdateFailed(
                 "CompWell report unavailable", retry_after=delay
             ) from None
-        new.update(next=time() + 86400, failures=0, retry=0)
+        finished = time()
+        new.update(
+            last_success=finished,
+            next=scheduled_after(finished, refresh_time),
+            failures=0,
+            retry=0,
+            status="connected",
+        )
         new.pop("auth_failed", None)
         self.cache = new
         await self.store.async_save(new)
         self.publish_statistics(new, today, backfill=startup)
-        return values(new, today)
+        return self.cached_data(today)
 
     def publish_statistics(self, cache, today, *, backfill=False):
         for key, points in series(cache, today):

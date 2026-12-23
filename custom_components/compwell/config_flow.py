@@ -3,20 +3,27 @@
 from hashlib import sha256
 
 import voluptuous as vol
-from homeassistant.config_entries import ConfigFlow
+from homeassistant.config_entries import ConfigFlow, OptionsFlowWithReload
+from homeassistant.core import callback
 from homeassistant.helpers.selector import (
     TextSelector,
     TextSelectorConfig,
     TextSelectorType,
+    TimeSelector,
 )
 
-from . import DOMAIN
+from . import DEFAULT_REFRESH, DOMAIN
 
 PASSWORD = TextSelector(TextSelectorConfig(type=TextSelectorType.PASSWORD))
 
 
 class CompWellConfigFlow(ConfigFlow, domain=DOMAIN):
     VERSION = 1
+
+    @staticmethod
+    @callback
+    def async_get_options_flow(config_entry):
+        return CompWellOptionsFlow()
 
     async def async_step_user(self, user_input=None):
         if user_input is not None and user_input["property"].strip():
@@ -78,5 +85,18 @@ class CompWellConfigFlow(ConfigFlow, domain=DOMAIN):
                 {
                     vol.Required("password"): PASSWORD,
                 }
+            ),
+        )
+
+
+class CompWellOptionsFlow(OptionsFlowWithReload):
+    async def async_step_init(self, user_input=None):
+        if user_input is not None:
+            return self.async_create_entry(data=user_input)
+        current = self.config_entry.options.get("refresh_time", DEFAULT_REFRESH)
+        return self.async_show_form(
+            step_id="init",
+            data_schema=vol.Schema(
+                {vol.Required("refresh_time", default=current): TimeSelector()}
             ),
         )

@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone
 import logging
 import os
 import sys
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 import traceback
 
 from homeassistant import bootstrap, core, loader
@@ -92,10 +92,11 @@ async def run():
 
     with (
         patch.object(coordinator, "async_create_clientsession", return_value=session),
-        patch.object(coordinator, "datetime") as clock,
+        patch.object(coordinator, "time") as epoch,
     ):
-        clock.now.return_value = datetime.combine(
-            today, datetime.min.time(), fixture.data.ZONE
+        epoch.return_value = (
+            datetime.combine(today, datetime.min.time(), fixture.data.ZONE).timestamp()
+            + 43200
         )
         # Simulate a v0.1 installation with no daily cost statistics.
         original = coordinator.series
@@ -113,18 +114,22 @@ async def run():
             )
             await hass.async_block_till_done()
         entry = result["result"]
+        legacy = dict(entry.runtime_data.cache)
+        legacy["next"] = legacy.pop("last_success") + 86400
+        legacy.pop("status")
+        await entry.runtime_data.store.async_save(legacy)
         await hass.config_entries.async_reload(entry.entry_id)
         await hass.async_block_till_done()
         print("Entry:", entry.state, "fixture requests", len(session.calls))
         assert entry.state.value == "loaded"
         integration = await loader.async_get_integration(hass, "compwell")
         print("Loaded version:", integration.version)
-        assert str(integration.version) == "0.2.0"
+        assert str(integration.version) == "0.3.0"
         states = [
             s for s in hass.states.async_all("sensor") if "compwell" in s.entity_id
         ]
         print("Sensor count:", len(states))
-        assert len(states) == 17 and all(
+        assert len(states) == 21 and all(
             s.state not in ("unknown", "unavailable") for s in states
         )
         rec = get_instance(hass)
@@ -230,6 +235,66 @@ async def run():
         assert len(session.calls) == 8
         print("Reload:", entry.state)
         assert entry.state.value == "loaded"
+
+        def diagnostic(key):
+            return hass.states.get("sensor.compwell_" + key).state
+
+        def local_refresh():
+            return datetime.fromisoformat(diagnostic("next_refresh")).astimezone(
+                fixture.data.ZONE
+            )
+
+        assert (
+            local_refresh().hour == 8
+            and local_refresh().date() == today + timedelta(days=1)
+        )
+        options = hass.config_entries.options
+        result = await options.async_init(entry.entry_id)
+        assert result["step_id"] == "init"
+        result = await options.async_configure(
+            result["flow_id"], {"refresh_time": "09:35:00"}
+        )
+        await hass.async_block_till_done()
+        assert result["type"] == "create_entry" and len(session.calls) == 8
+        print("Configured:", local_refresh())
+        assert local_refresh().strftime("%H:%M") == "09:35"
+        coord = entry.runtime_data
+        previous = diagnostic("last_successful_sync")
+        epoch.return_value = local_refresh().timestamp()
+        with patch.object(
+            coord.client, "collect", new=AsyncMock(side_effect=TimeoutError)
+        ):
+            await coord.async_refresh()
+        await hass.async_block_till_done()
+        assert diagnostic("last_successful_sync") == previous
+        assert diagnostic("connection_status") == "retry_pending"
+        assert diagnostic("consecutive_failures") == "1"
+        assert local_refresh().timestamp() == epoch.return_value + 21600
+        epoch.return_value += 21600
+        with patch.object(
+            coord.client, "collect", new=AsyncMock(return_value=coord.cache)
+        ):
+            await coord.async_refresh()
+        await hass.async_block_till_done()
+        assert diagnostic("connection_status") == "connected"
+        assert diagnostic("consecutive_failures") == "0"
+        assert diagnostic("last_successful_sync") != previous
+        assert local_refresh().strftime("%H:%M") == "09:35"
+        print("Timeout, recovery and return to schedule passed")
+        epoch.return_value = local_refresh().timestamp()
+        with patch.object(
+            coord.client,
+            "collect",
+            new=AsyncMock(side_effect=coordinator.Throttled(90000)),
+        ):
+            await coord.async_refresh()
+        await hass.config_entries.async_reload(entry.entry_id)
+        await hass.async_block_till_done()
+        assert diagnostic("connection_status") == "rate_limited"
+        assert diagnostic("consecutive_failures") == "1"
+        assert local_refresh().timestamp() == epoch.return_value + 90000
+        assert len(session.calls) == 8
+        print("Rate limit persisted across reload")
     await hass.async_stop()
 
 

@@ -9,6 +9,17 @@ from zoneinfo import ZoneInfo
 ZONE = ZoneInfo("Europe/Stockholm")
 
 
+def scheduled_after(last_success, refresh_time):
+    """Next Stockholm day. Use the first occurrence of an ambiguous time.
+
+    A nonexistent spring time moves forward by the DST gap.
+    """
+    tomorrow = datetime.fromtimestamp(last_success, ZONE).date() + timedelta(days=1)
+    return datetime.combine(
+        tomorrow, time.fromisoformat(refresh_time), ZONE
+    ).timestamp()
+
+
 def cost(litres, rate):
     if litres is None or rate is None:
         return None

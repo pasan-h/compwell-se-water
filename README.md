@@ -57,17 +57,32 @@ Version 0.2.0 builds daily costs from cached readings on startup. The current mo
 
 For tracking from installation onward, you can instead pair Cold water total with Cold water price and Hot water total with Hot water price. Energy converts litres to cubic metres for pricing. Wait for Recorder's first statistics cycle before selecting the sensors.
 
+## Daily refresh and diagnostics (0.3.0)
+
+The default refresh time is **08:00 Europe/Stockholm**. To change it, go to **Settings → Devices & services → CompWell.se Water & Temperature → Configure**. The time follows Swedish daylight saving time regardless of Home Assistant's time zone. A skipped 02:30 runs at 03:30 in spring. A repeated 02:30 runs once at the first occurrence in autumn.
+
+First setup fetches immediately. After a successful sync, the next scheduled day is the following Stockholm calendar day. When Home Assistant starts after a missed refresh it catches up once. Changing the time recalculates the next scheduled refresh, including an immediate catch-up if overdue. Pending retries keep their deadlines. Upgrades derive the last successful sync from the existing cache. Energy settings and statistic IDs stay unchanged.
+
+The CompWell device includes four diagnostic sensors. Home Assistant displays timestamps in your selected time zone.
+
+| Sensor | Meaning |
+| --- | --- |
+| Last successful sync | When the last successful report refresh finished. The reading dates can be earlier. |
+| Next refresh | Scheduled refresh or pending retry time |
+| Connection status | Last refresh result. `connected` indicates success, `retry_pending` a temporary failure, `rate_limited` a server cooldown and `authentication_required` a rejected login. No separate connection probes are sent. |
+| Consecutive failures | Failed refresh attempts since the last success. Local cache checks do not increment the count. |
+
 ## Network behavior
 
 | When | Report requests |
 | --- | --- |
 | First setup and new calendar month | Two current reports, two previous-month form submissions and one monthly summary |
 | Normal successful daily update | Two current reports |
-| Restart during a successful 24-hour cache window | None |
+| Restart before the scheduled refresh or retry | None |
 
-The coordinator checks the local cache hourly. Each successful fetch starts a 24-hour cooldown. Login normally adds one GET and two form submissions plus any redirects. Expired sessions can also require a redirected request. Requests are serialized and spaced at least two seconds apart. No previous-day, chart or outdoor requests are made.
+The coordinator checks the local cache hourly or sooner when a refresh is due. Login normally adds one GET and two form submissions plus any redirects. Expired sessions can also require a redirected request. Requests are serialized and spaced at least two seconds apart. No previous-day, chart or outdoor requests are made.
 
-Transient failures back off for 6, 12 and then 24 hours. HTTP 403, 429 and 503 pause updates for at least 24 hours, respecting longer numeric Retry-After values. A malformed monthly summary leaves the daily readings usable and postpones the next summary attempt for a week.
+Transient failures back off for 6, 12 and then 24 hours. Cached readings remain available where applicable during retries. HTTP 403, 429 and 503 pause updates for at least 24 hours, respecting longer numeric Retry-After values. A malformed monthly summary leaves the daily readings usable and postpones the next summary attempt for a week.
 
 ## Local checks
 
@@ -82,7 +97,7 @@ The tests use synthetic HTML, mocked transport and an in-memory coordinator harn
 
 Run `./tests/run-ha.ps1` from PowerShell with local Docker, or pass `-DockerHost <SSH-alias>` to use a trusted Linux Docker host. Docker downloads the pinned image if missing. The disposable container has no external network, no published ports and no host mounts. It receives the component and two test modules over standard input. The Docker image remains cached.
 
-The test exercises the config flow, 17 sensor states, a cached upgrade from nine to eleven statistics, daily water and cost changes, four Energy configurations and a reload. It uses the actual Energy preferences manager and validator. It does not automate the dashboard UI. The test limits discovery to loopback, supplies synthetic HTTP responses and triggers Recorder's statistics cycle directly.
+The test exercises the config and options flows, 21 sensor states, a cached upgrade from nine to eleven statistics, daily water and cost changes, four Energy configurations, timeout recovery and rate limiting across reloads. It uses the actual Energy preferences manager and validator. It does not automate the dashboard UI. The test limits discovery to loopback, supplies synthetic HTTP responses and triggers Recorder's statistics cycle directly.
 
 ## Privacy
 

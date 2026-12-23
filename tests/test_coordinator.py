@@ -1,10 +1,11 @@
 """Exercise the actual refresh method with in-memory HA dependencies."""
 
 import sys
+from datetime import datetime
 import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
-from time import time
+from custom_components.compwell.data import ZONE, scheduled_after
 
 from custom_components.compwell.portal import LoginError, Throttled
 
@@ -43,7 +44,7 @@ class TestCoordinator(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         cls = coordinator_class()
         self.c = object.__new__(cls)
-        self.c.config_entry = SimpleNamespace(data={})
+        self.c.config_entry = SimpleNamespace(data={}, options={})
         self.c.store = AsyncMock()
         self.c.store.async_load.return_value = {}
         self.c.client = AsyncMock()
@@ -75,9 +76,63 @@ class TestCoordinator(unittest.IsolatedAsyncioTestCase):
     async def test_warm_restart(self):
         self.c.client.collect.return_value = {"water": {}, "temperature": {}}
         await self.c._async_update_data()
-        self.assertGreater(self.c.cache["next"] - time(), 86390)
+        self.assertEqual(datetime.fromtimestamp(self.c.cache["next"], ZONE).hour, 8)
         await self.restart()
         self.c.client.collect.assert_awaited_once()
         self.assertEqual(self.c.publish_statistics.call_count, 2)
         await self.c._async_update_data()
         self.assertEqual(self.c.publish_statistics.call_count, 2)
+
+    def test_dst(self):
+        for month, day, hours in [(3, 28, 23), (10, 24, 25)]:
+            last = datetime(2026, month, day, 8, tzinfo=ZONE).timestamp()
+            self.assertEqual(scheduled_after(last, "08:00:00") - last, hours * 3600)
+            special = datetime.fromtimestamp(scheduled_after(last, "02:30:00"), ZONE)
+            self.assertEqual(special.hour, 3 if month == 3 else 2)
+            self.assertEqual(special.fold, 0)
+
+    async def test_upgrade_schedule_retry_and_recovery(self):
+        last = datetime(2026, 5, 1, 18, tzinfo=ZONE).timestamp()
+        self.c.store.async_load.return_value = {
+            "water": {},
+            "temperature": {},
+            "next": last + 86400,
+        }
+        with patch.dict(
+            self.c._async_update_data.__func__.__globals__, time=lambda: now
+        ):
+            now = last + 3600
+            result = await self.c._async_update_data()
+            self.assertEqual(result["last_success"].timestamp(), last)
+            self.assertEqual(result["next_refresh"].timestamp(), last + 14 * 3600)
+            self.c.client.collect.assert_not_awaited()
+            now = last + 14 * 3600 - 30
+            await self.c._async_update_data()
+            self.assertEqual(self.c.update_interval.total_seconds(), 31)
+            now += 30
+            self.c.client.collect.side_effect = [
+                TimeoutError(),
+                TimeoutError(),
+                TimeoutError(),
+                Throttled(90000),
+                {"water": {}, "temperature": {}},
+            ]
+            for count, delay in enumerate([21600, 43200, 86400, 90000], 1):
+                result = await self.c._async_update_data()
+                self.assertEqual(result["failures"], count)
+                self.assertEqual(
+                    result["connection_status"],
+                    "rate_limited" if count == 4 else "retry_pending",
+                )
+                self.assertEqual(result["next_refresh"].timestamp(), now + delay)
+                self.c.config_entry.options["refresh_time"] = "07:25:00"
+                now += delay - 1
+                await self.restart()
+                self.assertEqual(self.c.client.collect.await_count, count)
+                now += 1
+            result = await self.c._async_update_data()
+            self.assertEqual(result["failures"], 0)
+            self.assertEqual(result["connection_status"], "connected")
+            self.assertEqual(
+                result["next_refresh"].timestamp(), scheduled_after(now, "07:25:00")
+            )
