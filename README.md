@@ -11,14 +11,9 @@ This unofficial, read-only integration uses the Swedish resident portal. It requ
 3. Install the integration and restart Home Assistant if requested.
 4. Open **Settings → Devices & services → Add integration** and search for **CompWell.se**.
 
-## Install with standalone HACS (Core 2026.10.4)
+## Manual installation
 
-1. Open HACS and select **Custom repositories** from the menu.
-2. Add `https://github.com/pasan-h/compwell-se-water` with type **Integration**.
-3. Find **CompWell.se Water & Temperature**, select **Download** and restart Home Assistant.
-4. Open **Settings → Devices & services → Add integration** and search for **CompWell.se**.
-
-For manual installation, copy `custom_components/compwell` to the Home Assistant configuration directory under `custom_components/`, restart and follow step 4.
+Copy `custom_components/compwell` to the Home Assistant configuration directory under `custom_components/`, restart and follow step 4.
 
 ## Sign in
 
