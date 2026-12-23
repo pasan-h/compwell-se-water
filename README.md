@@ -2,9 +2,16 @@
 
 Track daily hot and cold water use, costs and indoor temperature from CompWell.se in Home Assistant, with Energy dashboard support.
 
-This unofficial, read-only integration uses the Swedish resident portal. It requires Home Assistant Core 2026.12 or later and Recorder. Readings are daily and can lag by a day or more.
+This unofficial, read-only integration uses the Swedish resident portal. It requires Home Assistant Core 2026.10.4 or later and Recorder. Readings are daily and can lag by a day or more.
 
-## Install with HACS
+## Install with Marketplace (Core 2026.11 and later)
+
+1. Open **Settings → Marketplace** and select **Add from link**.
+2. Paste `https://github.com/pasan-h/compwell-se-water` and select **Add**. Connect GitHub if prompted.
+3. Install the integration and restart Home Assistant if requested.
+4. Open **Settings → Devices & services → Add integration** and search for **CompWell.se**.
+
+## Install with standalone HACS (Core 2026.10.4)
 
 1. Open HACS and select **Custom repositories** from the menu.
 2. Add `https://github.com/pasan-h/compwell-se-water` with type **Integration**.
