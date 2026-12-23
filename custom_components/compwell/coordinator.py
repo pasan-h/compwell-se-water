@@ -35,9 +35,13 @@ class CompWellCoordinator(DataUpdateCoordinator):
         self.cache = None
 
     async def _async_update_data(self):
-        if self.cache is None:
+        startup = self.cache is None
+        if startup:
             self.cache = await self.store.async_load() or {}
         cache = self.cache
+        # Preserve the v0.1 tariff before the next month replaces it.
+        if cache.get("rates_month") and cache.get("rates"):
+            cache.setdefault("monthly_rates", {})[cache["rates_month"]] = cache["rates"]
         now = time()
         today = datetime.now(ZONE).date()
         if cache.get("auth_failed") == self.config_entry.data.get("revision", 0):
@@ -47,6 +51,8 @@ class CompWellCoordinator(DataUpdateCoordinator):
                 "CompWell cooldown active", retry_after=cache["retry"] - now
             )
         if now < cache.get("next", 0):
+            if startup:
+                self.publish_statistics(cache, today, backfill=True)
             return values(cache, today)
         try:
             new = await self.client.collect(today, deepcopy(cache))
@@ -79,10 +85,10 @@ class CompWellCoordinator(DataUpdateCoordinator):
         new.pop("auth_failed", None)
         self.cache = new
         await self.store.async_save(new)
-        self.publish_statistics(new, today)
+        self.publish_statistics(new, today, backfill=startup)
         return values(new, today)
 
-    def publish_statistics(self, cache, today):
+    def publish_statistics(self, cache, today, *, backfill=False):
         for key, points in series(cache, today):
             temperature = key.endswith("temperature")
             money = key.endswith("cost")
@@ -111,4 +117,6 @@ class CompWellCoordinator(DataUpdateCoordinator):
                 has_sum=not temperature,
             )
             # Re-submit the recent window so late values replace the same timestamps.
-            async_add_external_statistics(self.hass, metadata, points[-64:])
+            async_add_external_statistics(
+                self.hass, metadata, points if backfill else points[-64:]
+            )

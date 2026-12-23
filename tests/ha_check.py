@@ -59,12 +59,26 @@ async def run():
     history = fixture.HISTORY.replace("2026-Jan", month.strftime("%Y-%b")).replace(
         "2025-Dec", prev.strftime("%Y-%b")
     )
+    history = (
+        history.replace("5.23", "0.10")
+        .replace("104.60", "1.90")
+        .replace("2.40", "0.02")
+        .replace("144.00", "1.10")
+    )
+    prior = fixture.report(str(prev), True).replace(
+        f"<tr><td>{prev}</td>",
+        "".join(
+            f"<tr><td>{prev.replace(day=d)}</td><td>0</td><td>0</td></tr>"
+            for d in range(1, prev.day)
+        )
+        + f"<tr><td>{prev}</td>",
+    )
     session = fixture.Session(
         fixture.FIRST,
         fixture.SECOND,
         fixture.HOME,
         fixture.report(str(yesterday), True),
-        fixture.report(str(prev), True),
+        prior,
         fixture.report(str(yesterday), False),
         fixture.report(str(prev), False),
         history,
@@ -83,13 +97,29 @@ async def run():
         clock.now.return_value = datetime.combine(
             today, datetime.min.time(), fixture.data.ZONE
         )
-        result = await flow.async_configure(
-            result["flow_id"], {"username": "fixture", "password": "fixture"}
-        )
-        await hass.async_block_till_done()
+        # Simulate a v0.1 installation with no daily cost statistics.
+        original = coordinator.series
+        with patch.object(
+            coordinator,
+            "series",
+            lambda *args: (
+                (key, points)
+                for key, points in original(*args)
+                if key not in ("cold_cost", "hot_cost")
+            ),
+        ):
+            result = await flow.async_configure(
+                result["flow_id"], {"username": "fixture", "password": "fixture"}
+            )
+            await hass.async_block_till_done()
         entry = result["result"]
+        await hass.config_entries.async_reload(entry.entry_id)
+        await hass.async_block_till_done()
         print("Entry:", entry.state, "fixture requests", len(session.calls))
         assert entry.state.value == "loaded"
+        integration = await loader.async_get_integration(hass, "compwell")
+        print("Loaded version:", integration.version)
+        assert str(integration.version) == "0.2.0"
         states = [
             s for s in hass.states.async_all("sensor") if "compwell" in s.entity_id
         ]
@@ -127,20 +157,32 @@ async def run():
                 if k.startswith(prefix)
             },
         )
-        assert len([k for k in rows if k.startswith(prefix)]) == 9
+        assert len([k for k in rows if k.startswith(prefix)]) == 11
         assert rows[prefix + "water"][-1]["sum"] == 242
         days = await rec.async_add_executor_job(
             statistics.statistics_during_period,
             hass,
             datetime.now(timezone.utc) - timedelta(days=65),
             None,
-            {prefix + "water"},
+            {prefix + k for k in ("water", "cold", "hot", "cold_cost", "hot_cost")},
             "day",
             None,
             {"change"},
         )
         changes = [r["change"] for r in days[prefix + "water"]]
         print("Daily changes in L:", changes)
+        for key, expected in (
+            ("cold", [101, 101]),
+            ("hot", [20, 20]),
+            ("cold_cost", [1.90, 2]),
+            ("hot_cost", [1.10, 1.20]),
+        ):
+            actual = [round(r["change"], 2) for r in days[prefix + key]]
+            print(key, actual[-2:])
+            assert actual == [0] * (prev.day - 1) + expected
+            assert [r["start"] for r in days[prefix + key]] == [
+                r["start"] for r in days[prefix + "water"]
+            ]
         for keys, priced in [
             ([prefix + "water"], False),
             ([prefix + "cold", prefix + "hot"], False),
@@ -155,6 +197,9 @@ async def run():
                     {
                         "type": "water",
                         "stat_energy_from": k,
+                        "stat_cost": k + "_cost"
+                        if k in (prefix + "cold", prefix + "hot")
+                        else None,
                         "entity_energy_price": k.removesuffix("_total") + "_price"
                         if priced
                         else None,
@@ -168,7 +213,7 @@ async def run():
             issues = await validate.async_validate(hass)
             print("Energy", [k.replace(prefix, "history.") for k in keys], issues)
             assert not any(source.issues for source in issues.energy_sources)
-        assert changes == [121, 121]
+        assert changes == [0] * (prev.day - 1) + [121, 121]
         # Feed a new day through the coordinator without contacting the portal.
         coord = entry.runtime_data
         coord.cache["water"][str(today)] = [100, 50]

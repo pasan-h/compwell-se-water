@@ -3,6 +3,7 @@
 from calendar import monthrange
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal, ROUND_HALF_UP
+from itertools import groupby
 from zoneinfo import ZoneInfo
 
 ZONE = ZoneInfo("Europe/Stockholm")
@@ -43,10 +44,65 @@ def values(cache, today):
     return result
 
 
+def daily_costs(cache, today):
+    """Return daily SEK increments, rounding cumulative amounts only once."""
+    result = {}
+    current = today.replace(day=1).isoformat()
+    readings = sorted(
+        (d, row) for d, row in cache.get("water", {}).items() if d < today.isoformat()
+    )
+    for month, group in groupby(readings, key=lambda item: item[0][:7] + "-01"):
+        days = list(group)
+        rates = cache.get("monthly_rates", {}).get(month, [None, None])
+        if month == cache.get("rates_month", current):
+            rates = cache.get("rates", rates)
+        # A summary captured during the month may still be provisional.
+        summary = (
+            cache.get("history", {}).get(month)
+            if month < min(current, cache.get("rates_month", current))
+            else None
+        )
+        first = date.fromisoformat(month)
+        complete = len(days) == monthrange(first.year, first.month)[1]
+        for i, rate in enumerate(rates):
+            total = sum(int(row[i]) for _, row in days)
+            if not total:
+                for stamp, _ in days:
+                    result.setdefault(stamp, [None, None])[i] = Decimal(0)
+                continue
+            billed = None
+            if (
+                complete
+                and summary
+                and summary[i] is not None
+                and abs(Decimal(str(summary[i])) * 1000 - total) <= 5
+                and summary[i + 2] is not None
+                and summary[i + 2] >= 0
+            ):
+                billed = Decimal(str(summary[i + 2]))
+            if billed is None and (rate is None or rate < 0):
+                continue
+            litres = 0
+            previous = Decimal(0)
+            for stamp, row in days:
+                litres += int(row[i])
+                if billed is not None:
+                    amount = (billed * litres / total).quantize(
+                        Decimal("0.01"), ROUND_HALF_UP
+                    )
+                else:
+                    amount = Decimal(str(cost(litres, rate)))
+                result.setdefault(stamp, [None, None])[i] = amount - previous
+                previous = amount
+    return result
+
+
 def series(cache, today):
     """Separate daily and monthly series. One observation per reported period."""
+    cache = {**cache, "daily_costs": daily_costs(cache, today)}
     for source, keys in (
         ("water", ("cold", "hot", "water")),
+        ("daily_costs", ("cold_cost", "hot_cost")),
         ("temperature", ("temperature",)),
         (
             "history",

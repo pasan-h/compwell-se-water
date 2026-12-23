@@ -42,7 +42,20 @@ The integration imports daily water and indoor temperature from the current and 
 
 Recorder statistics use the prefix compwell: followed by the entry ID and measurement. Each daily observation is assigned to 23:00 Europe/Stockholm on its source date. Monthly observations use the last day of the month. That timestamp represents the reporting period. Actual usage times are unknown. Water and cost series use running sums with an initial zero reference. Temperature points use the reported value. Repeated imports replace the same timestamps.
 
-For the Energy dashboard, use the daily water statistics for source-dated history or the total water sensor for consumption recorded from setup onward. Choose either combined water or the two individual supplies. Adding both, or adding monthly statistics alongside daily statistics, counts consumption twice.
+### Energy dashboard setup and upgrade from 0.1.0
+
+After updating and restarting Home Assistant, open **Settings → Energy → Water**. Replace any previous CompWell sources with these two pairs. For each supply, select **Use an entity tracking the total costs** and choose the matching daily statistic.
+
+| Water consumption | Total costs |
+| --- | --- |
+| CompWell cold | CompWell cold cost |
+| CompWell hot | CompWell hot cost |
+
+These are Recorder statistics with IDs starting with `compwell:`. Leave out the combined water source to avoid double counting. The monthly cost statistics only contain completed months. Existing Energy settings are unchanged during an upgrade.
+
+Version 0.2.0 builds daily costs from cached readings on startup. The current month's estimate uses the change in rounded month-to-date cost. For a complete past month whose daily litres match the reported volume within 5 L, the integration distributes the reported cost in proportion to usage and rounds cumulative amounts to the nearest öre. Daily amounts are estimates. For incomplete or mismatched months it uses a tariff saved for that month when available. Without a matching tariff or usable summary, unpriced usage is left out of cost history. Months with only a monthly summary have no daily breakdown.
+
+For tracking from installation onward, you can instead pair Cold water total with Cold water price and Hot water total with Hot water price. Energy converts litres to cubic metres for pricing. Wait for Recorder's first statistics cycle before selecting the sensors.
 
 ## Network behavior
 
@@ -69,9 +82,7 @@ The tests use synthetic HTML, mocked transport and an in-memory coordinator harn
 
 Run `./tests/run-ha.ps1` from PowerShell with local Docker, or pass `-DockerHost <SSH-alias>` to use a trusted Linux Docker host. Docker downloads the pinned image if missing. The disposable container has no external network, no published ports and no host mounts. It receives the component and two test modules over standard input. The Docker image remains cached.
 
-The test exercises the config flow, 17 sensor states, nine imported statistics, daily water changes, four Energy configurations and a cached integration reload. It uses the actual Energy preferences manager and validator. It does not automate the dashboard UI. The test limits discovery to loopback, supplies synthetic HTTP responses and triggers Recorder's statistics cycle directly.
-
-For ongoing cost tracking, configure two water sources. Pair Cold water total with Cold water price and Hot water total with Hot water price. Energy converts litres to cubic metres for pricing. Wait for Recorder's first statistics cycle before selecting the sensors. The imported daily water series are an alternative for source-dated history. External statistics cannot use the same live price entity option.
+The test exercises the config flow, 17 sensor states, a cached upgrade from nine to eleven statistics, daily water and cost changes, four Energy configurations and a reload. It uses the actual Energy preferences manager and validator. It does not automate the dashboard UI. The test limits discovery to loopback, supplies synthetic HTTP responses and triggers Recorder's statistics cycle directly.
 
 ## Privacy
 

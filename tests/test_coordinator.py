@@ -78,3 +78,6 @@ class TestCoordinator(unittest.IsolatedAsyncioTestCase):
         self.assertGreater(self.c.cache["next"] - time(), 86390)
         await self.restart()
         self.c.client.collect.assert_awaited_once()
+        self.assertEqual(self.c.publish_statistics.call_count, 2)
+        await self.c._async_update_data()
+        self.assertEqual(self.c.publish_statistics.call_count, 2)
