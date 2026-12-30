@@ -112,9 +112,15 @@ class CompWellCoordinator(DataUpdateCoordinator):
             )
             await self.store.async_save(cache)
             if "last_success" in cache:
+                # Only our own messages are fixed text. Others may quote the page.
+                error = type(err).__name__
+                if isinstance(err, PortalError) and str(err):
+                    error += f": {err}"
                 _LOGGER.warning(
-                    "CompWell refresh failed (%s), using cached readings for %s seconds",
+                    "CompWell refresh failed (%s, %s), "
+                    "using cached readings for %s seconds",
                     cache["status"],
+                    error,
                     delay,
                 )
                 return self.cached_data(today)

@@ -7,7 +7,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 from custom_components.compwell.data import ZONE, scheduled_after
 
-from custom_components.compwell.portal import LoginError, Throttled
+from custom_components.compwell.portal import LoginError, PortalError, Throttled
 
 
 class AuthFailed(Exception):
@@ -82,6 +82,19 @@ class TestCoordinator(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.c.publish_statistics.call_count, 2)
         await self.c._async_update_data()
         self.assertEqual(self.c.publish_statistics.call_count, 2)
+
+    async def test_warning_names_the_error(self):
+        for err, shown in [
+            (TimeoutError(), "TimeoutError"),
+            (PortalError("Unexpected columns"), "PortalError: Unexpected columns"),
+            (ValueError("page text"), "ValueError"),
+        ]:
+            self.c.cache = {"water": {}, "temperature": {}, "last_success": 0, "next": 0}
+            self.c.client.collect.side_effect = err
+            with self.assertLogs(level="WARNING") as logs:
+                await self.c._async_update_data()
+            self.assertIn(f"(retry_pending, {shown}),", logs.output[0])
+            self.assertNotIn("page text", logs.output[0])
 
     def test_dst(self):
         for month, day, hours in [(3, 28, 23), (10, 24, 25)]:
